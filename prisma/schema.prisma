@@ -228,11 +228,20 @@ model AccountShareInvite {
   @@index([invitedEmail, status])
 }
 
+/// A user's WhatsApp number. The link only counts once verified: the user sends
+/// "vincular <code>" to the bot, which proves they own the number and records the
+/// chat id their messages arrive from (WhatsApp may hide the phone behind a LID).
 model WhatsAppLink {
-  id        String   @id @default(uuid())
-  userId    String   @unique
-  phone     String   @unique
-  createdAt DateTime @default(now())
+  id               String    @id @default(uuid())
+  userId           String    @unique
+  /// Digits only (5522999998888). Replies and reminders are sent to it.
+  phone            String    @unique
+  /// remoteJid of the user's chat with the bot (<phone>@s.whatsapp.net or <lid>@lid)
+  chatId           String?   @unique
+  verifiedAt       DateTime?
+  verificationCode String?   @unique
+  codeExpiresAt    DateTime?
+  createdAt        DateTime  @default(now())
 }
 
 model RecurringExpense {

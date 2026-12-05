@@ -10,6 +10,7 @@ import { rateLimit } from "@/app/_lib/rate-limit";
 import OpenAI from "openai";
 import { installmentDates } from "@/app/_utils/credit-card-bill";
 import { loadBillCalendar } from "@/app/_lib/bill-calendar";
+import { LINK_COMMAND } from "@/app/_constants/whatsapp";
 
 const VALID_TYPES = new Set(Object.values(TransactionType));
 const VALID_CATEGORIES = new Set(Object.values(TransactionCategory));
@@ -357,6 +358,50 @@ function parseMessage(text: string, customCategories: CustomCat[]): Partial<Pars
   };
 }
 
+const LINK_CODE_REGEX = new RegExp(`^${LINK_COMMAND}\\s+(\\d{6})$`);
+
+function parseLinkCode(text: string): string | null {
+  return normalizeText(text).match(LINK_CODE_REGEX)?.[1] ?? null;
+}
+
+// "vincular <code>" from the settings page: proves the sender owns the number and
+// records the chat their messages arrive from (WhatsApp may show a LID, not the phone).
+async function verifyLink(chatId: string, code: string) {
+  const chatPhone = chatId.endsWith("@s.whatsapp.net") ? chatId.split("@")[0] : null;
+  const link = await db.whatsAppLink.findUnique({ where: { verificationCode: code } });
+
+  if (!link || !link.codeExpiresAt || link.codeExpiresAt < new Date()) {
+    // A duplicate webhook of a message that already verified this chat: stay silent
+    const alreadyLinked = await db.whatsAppLink.findUnique({ where: { chatId }, select: { id: true } });
+    // LID chats can't be answered without a linked phone
+    if (!alreadyLinked && chatPhone) {
+      await sendWhatsApp(chatPhone, "Codigo invalido ou expirado. Gere um novo em Configuracoes no app.");
+    }
+    return;
+  }
+
+  if (chatPhone && chatPhone !== link.phone) {
+    await sendWhatsApp(chatPhone, `Envie o codigo pelo WhatsApp do numero +${link.phone}, que voce informou no app.`);
+    return;
+  }
+
+  // A chat can belong to a single user: drop it from any previous link
+  await db.$transaction([
+    db.whatsAppLink.updateMany({
+      where: { chatId, NOT: { id: link.id } },
+      data: { chatId: null, verifiedAt: null },
+    }),
+    db.whatsAppLink.update({
+      where: { id: link.id },
+      data: { chatId, verifiedAt: new Date(), verificationCode: null, codeExpiresAt: null },
+    }),
+  ]);
+  await sendWhatsApp(
+    link.phone,
+    "*Finplan.ai*: numero vinculado! Agora e so mandar seus gastos, ex: *gastei 50 alimentacao pix*. Digite *ajuda* para ver os comandos.",
+  );
+}
+
 export const POST = async (request: Request) => {
   // Evolution API v1.8.6 does not send auth headers on webhooks.
   // Validate by checking the source IP of the VPS where Evolution runs.
@@ -389,56 +434,32 @@ export const POST = async (request: Request) => {
   }
 
   const message = body.data;
-  if (!message) {
+  // The bot has a number of its own: anything sent from it (fromMe) is one of our replies.
+  if (!message || message.key?.fromMe) {
     return NextResponse.json({ received: true });
   }
 
-  // Skip groups, status broadcasts and newsletters — only direct chats are commands
-  const chatJid: string = message.key?.remoteJid || "";
-  if (!chatJid || chatJid.endsWith("@g.us") || chatJid.endsWith("@broadcast") || chatJid.endsWith("@newsletter")) {
+  // Only direct chats carry commands — skip groups, status broadcasts and newsletters
+  const chatId: string = message.key?.remoteJid || "";
+  if (!chatId.endsWith("@s.whatsapp.net") && !chatId.endsWith("@lid")) {
     return NextResponse.json({ received: true });
   }
 
-  // Skip messages sent by the bot (via API) — only process messages from mobile
-  const source = message.source || "";
-  if (message.key?.fromMe && source !== "android" && source !== "ios") {
+  const typedText: string =
+    message.message?.conversation || message.message?.extendedTextMessage?.text || "";
+  const linkCode = parseLinkCode(typedText);
+  if (linkCode) {
+    await verifyLink(chatId, linkCode);
     return NextResponse.json({ received: true });
   }
 
-  // The bot runs on the owner's personal number. Messages typed by the owner (fromMe)
-  // are only commands when sent in the "message yourself" chat — never in chats with
-  // other contacts. Self-chat may use the owner's number or LID as remoteJid.
-  const ownNumber = (body.sender || "").replace("@s.whatsapp.net", "");
-  const selfLids = (process.env.EVOLUTION_SELF_LIDS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const chatId = chatJid.replace("@s.whatsapp.net", "").replace("@lid", "");
-  const isSelfChat = chatId === ownNumber || (chatJid.endsWith("@lid") && selfLids.includes(chatId));
-  if (message.key?.fromMe && !isSelfChat) {
-    if (chatJid.endsWith("@lid")) {
-      console.log(`[evolution] ignored fromMe message in LID chat ${chatJid} (add to EVOLUTION_SELF_LIDS if this is your self-chat)`);
-    }
-    return NextResponse.json({ received: true });
-  }
-
-  // Messages from other contacts: the sender is the chat itself. LID chats can't be
-  // mapped to a phone number, so ignore them instead of attributing them to the owner.
-  if (!message.key?.fromMe && !chatJid.endsWith("@s.whatsapp.net")) {
-    return NextResponse.json({ received: true });
-  }
-
-  // Owner's own messages (self-chat) belong to the owner's number; messages from
-  // other contacts belong to the contact (remoteJid). `body.sender` is the instance
-  // owner in Evolution v1.x, NOT the message author.
-  const phone = message.key?.fromMe ? ownNumber : chatId;
-  if (!phone) {
-    return NextResponse.json({ received: true });
-  }
-
-  // Find linked user before any processing (audio transcription costs money).
-  // Unlinked numbers are regular contacts of the owner's personal WhatsApp — stay silent.
-  const link = await db.whatsAppLink.findUnique({ where: { phone } });
+  // Find the linked user before any processing (audio transcription costs money).
+  // Chats that never verified a link get no answer.
+  const link = await db.whatsAppLink.findUnique({ where: { chatId } });
   if (!link) {
     return NextResponse.json({ received: true });
   }
+  const phone = link.phone;
 
   // Skip media messages (photos, documents, video, stickers) — but allow audio
   const msg = message.message || {};
@@ -502,36 +523,6 @@ export const POST = async (request: Request) => {
       );
       return NextResponse.json({ received: true });
     }
-  }
-
-  if (
-    rawText.startsWith("*Transacao registrada") ||
-    rawText.startsWith("*Finplan.ai") ||
-    rawText.startsWith("Nao entendi") ||
-    rawText.startsWith("Seu numero nao esta") ||
-    rawText.startsWith("Qual a categoria") ||
-    rawText.startsWith("Qual o metodo") ||
-    rawText.startsWith("Qual cartao") ||
-    rawText.startsWith("Cartao:") ||
-    rawText.startsWith("Voce nao tem cartoes") ||
-    rawText.startsWith("Algo deu errado") ||
-    rawText.startsWith("Erro ao registrar") ||
-    rawText.startsWith("Numero invalido") ||
-    rawText.startsWith("Nao entendi. Responda") ||
-    rawText.startsWith("Responda com o numero") ||
-    rawText.startsWith("Teste do finplan") ||
-    rawText.startsWith("Operacao cancelada") ||
-    rawText.startsWith("*Finplan.ai - Lembrete") ||
-    rawText.startsWith("Erro interno") ||
-    rawText.startsWith("*Adicionados a lista") ||
-    rawText.startsWith("*Removidos da lista") ||
-    rawText.startsWith("*Lista de compras") ||
-    rawText.startsWith("Sua lista de compras esta") ||
-    rawText.startsWith("Informe os itens") ||
-    rawText.startsWith("Nao consegui entender o audio") ||
-    rawText.startsWith("Nao encontrei")
-  ) {
-    return NextResponse.json({ received: true });
   }
 
   const text = rawText;

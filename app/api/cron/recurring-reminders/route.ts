@@ -103,7 +103,7 @@ export const GET = async (request: Request) => {
       `\n\nAcesse o app para marcar como pago.`;
 
     // Send WhatsApp if linked
-    const link = await db.whatsAppLink.findUnique({ where: { userId } });
+    const link = await db.whatsAppLink.findFirst({ where: { userId, verifiedAt: { not: null } } });
     if (link) {
       await sendWhatsApp(link.phone, message);
       whatsappSent++;
@@ -163,7 +163,7 @@ async function sendBillReminders(today: Date) {
       lines.join("\n") +
       `\n\nDepois de pagar, marque a fatura como paga no app para ela entrar no saldo do mes.`;
 
-    const link = await db.whatsAppLink.findUnique({ where: { userId } });
+    const link = await db.whatsAppLink.findFirst({ where: { userId, verifiedAt: { not: null } } });
     if (link) {
       await sendWhatsApp(link.phone, message);
       whatsappSent++;

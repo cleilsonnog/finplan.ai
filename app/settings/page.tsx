@@ -10,7 +10,10 @@ export default async function SettingsPage() {
   if (!userId) redirect("/");
 
   const [whatsappLink, sharedMembership, user] = await Promise.all([
-    db.whatsAppLink.findUnique({ where: { userId } }),
+    db.whatsAppLink.findUnique({
+      where: { userId },
+      select: { phone: true, verifiedAt: true, verificationCode: true, codeExpiresAt: true },
+    }),
     db.accountShare.findUnique({ where: { memberId: userId }, select: { id: true } }),
     currentUser(),
   ]);
@@ -21,7 +24,16 @@ export default async function SettingsPage() {
       <div className="space-y-6 p-6 sm:px-8">
         <h1 className="text-2xl font-bold">Configuracoes</h1>
         <div className="max-w-lg space-y-6">
-          <WhatsAppLinkCard currentPhone={whatsappLink?.phone ?? null} />
+          <WhatsAppLinkCard
+            link={
+              whatsappLink && {
+                phone: whatsappLink.phone,
+                verified: !!whatsappLink.verifiedAt,
+                code: whatsappLink.verificationCode,
+                codeExpired: !whatsappLink.codeExpiresAt || whatsappLink.codeExpiresAt < new Date(),
+              }
+            }
+          />
           <DeleteAccountCard
             hasStripeSubscription={!!user?.privateMetadata?.stripeSubscriptionId}
             isSharedMember={!!sharedMembership}
