@@ -349,6 +349,11 @@ function isAuthorized(secret: string | null): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+// "oi", "olá, vim pelo FinPlan.ai…" (the landing button text), "bom dia"… from a linked user
+const GREETING_REGEX = /^(oi+|ola|opa|e ?ai|eae|salve|bom dia|boa tarde|boa noite|hey|hello|hi)\b/;
+const GREETING_REPLY =
+  "Ola! 👋 Estou pronto. Mande seus gastos, ex: *gastei 50 alimentacao pix*, ou um audio.\n\nDigite *ajuda* para ver todos os comandos.";
+
 const WELCOME_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 const WELCOME_MESSAGE =
@@ -649,7 +654,9 @@ export const POST = async (request: Request) => {
     await db.whatsAppSession.delete({ where: { phone } }).catch(() => {});
     await sendWhatsApp(
       phone,
-      `Nao entendi${fromAudio ? ` o audio ("${text}")` : ""}. Tente assim:\n*gastei 50 alimentacao pix*\n\nDigite *ajuda* para ver os comandos.`,
+      GREETING_REGEX.test(normalizedText)
+        ? GREETING_REPLY
+        : `Nao entendi${fromAudio ? ` o audio ("${text}")` : ""}. Tente assim:\n*gastei 50 alimentacao pix*\n\nDigite *ajuda* para ver os comandos.`,
     );
     return NextResponse.json({ received: true });
   }
