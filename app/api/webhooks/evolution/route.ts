@@ -11,15 +11,13 @@ import OpenAI from "openai";
 import { installmentDates } from "@/app/_utils/credit-card-bill";
 import { loadBillCalendar } from "@/app/_lib/bill-calendar";
 import { LINK_COMMAND } from "@/app/_constants/whatsapp";
+import { getMediaBase64, sendWhatsApp } from "@/app/_lib/evolution";
+import { timingSafeEqual } from "node:crypto";
 
 const VALID_TYPES = new Set(Object.values(TransactionType));
 const VALID_CATEGORIES = new Set(Object.values(TransactionCategory));
 const VALID_PAYMENT_METHODS = new Set(Object.values(TransactionPaymentMethod));
 
-const EVOLUTION_API_URL =
-  process.env.EVOLUTION_API_URL || "http://localhost:8080";
-const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY || "";
-const EVOLUTION_INSTANCE = process.env.EVOLUTION_INSTANCE || "finplanai";
 
 // Maps pt-BR words to enums
 const TYPE_MAP: Record<string, TransactionType> = {
@@ -118,27 +116,6 @@ const TYPE_LABELS: Record<string, string> = {
 // "06/11/2026" — due date of the bill a credit card purchase falls into
 function formatDueDate(date: Date) {
   return date.toLocaleDateString("pt-BR");
-}
-
-async function sendWhatsApp(phone: string, message: string) {
-  try {
-    await fetch(
-      `${EVOLUTION_API_URL}/message/sendText/${EVOLUTION_INSTANCE}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          apikey: EVOLUTION_API_KEY,
-        },
-        body: JSON.stringify({
-          number: phone,
-          textMessage: { text: message },
-        }),
-      },
-    );
-  } catch (err) {
-    console.error("Failed to send WhatsApp message:", err);
-  }
 }
 
 function normalizeText(text: string): string {
@@ -358,7 +335,19 @@ function parseMessage(text: string, customCategories: CustomCat[]): Partial<Pars
   };
 }
 
-const LINK_CODE_REGEX = new RegExp(`^${LINK_COMMAND}\\s+(\\d{6})$`);
+function isAuthorized(secret: string | null): boolean {
+  const expected = process.env.EVOLUTION_WEBHOOK_SECRET;
+  if (!expected) {
+    console.error("[evolution] EVOLUTION_WEBHOOK_SECRET is not set — rejecting webhook");
+    return false;
+  }
+  if (!secret) return false;
+  const a = Buffer.from(secret);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const LINK_CODE_REGEX =new RegExp(`^${LINK_COMMAND}\\s+(\\d{6})$`);
 
 function parseLinkCode(text: string): string | null {
   return normalizeText(text).match(LINK_CODE_REGEX)?.[1] ?? null;
@@ -403,13 +392,8 @@ async function verifyLink(chatId: string, code: string) {
 }
 
 export const POST = async (request: Request) => {
-  // Evolution API v1.8.6 does not send auth headers on webhooks.
-  // Validate by checking the source IP of the VPS where Evolution runs.
-  const forwardedFor = request.headers.get("x-forwarded-for") || "";
-  const sourceIp = forwardedFor.split(",")[0].trim();
-  const ALLOWED_IPS = (process.env.EVOLUTION_ALLOWED_IPS || "212.56.33.113").split(",");
-  if (sourceIp && !ALLOWED_IPS.includes(sourceIp)) {
-    console.warn(`Evolution webhook rejected from IP: ${sourceIp}`);
+  // The instance's webhook is configured to send this shared secret as a header
+  if (!isAuthorized(request.headers.get("x-webhook-secret"))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -481,36 +465,17 @@ export const POST = async (request: Request) => {
     "";
 
   if (msg.audioMessage && !rawText) {
-    const audioUrl = msg.audioMessage.url || msg.audioMessage.directPath;
-    if (!audioUrl) {
-      return NextResponse.json({ received: true });
-    }
-
-    // Build the download URL from Evolution API
-    const mediaUrl = `${EVOLUTION_API_URL}/chat/getBase64FromMediaMessage/${EVOLUTION_INSTANCE}`;
     try {
-      const mediaRes = await fetch(mediaUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          apikey: EVOLUTION_API_KEY,
-        },
-        body: JSON.stringify({ message: { key: message.key, message: msg } }),
-      });
-      if (mediaRes.ok) {
-        const mediaData = await mediaRes.json();
-        const base64 = mediaData.base64;
-        if (base64) {
-          const buffer = Buffer.from(base64, "base64");
-          const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-          const file = new File([buffer], "audio.ogg", { type: "audio/ogg" });
-          const transcription = await openai.audio.transcriptions.create({
-            model: "whisper-1",
-            file,
-            language: "pt",
-          });
-          rawText = transcription.text?.trim() || "";
-        }
+      const base64 = await getMediaBase64(message.key.id);
+      if (base64) {
+        const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+        const file = new File([Buffer.from(base64, "base64")], "audio.ogg", { type: "audio/ogg" });
+        const transcription = await openai.audio.transcriptions.create({
+          model: "whisper-1",
+          file,
+          language: "pt",
+        });
+        rawText = transcription.text?.trim() || "";
       }
     } catch (err) {
       console.error("Audio transcription error:", err);
@@ -525,7 +490,9 @@ export const POST = async (request: Request) => {
     }
   }
 
-  const text = rawText;
+  // Whisper (and some people) end commands with punctuation: "Lista." must still match "lista"
+  const text = rawText.trim().replace(/[.!?…]+$/u, "");
+  const fromAudio = !!msg.audioMessage;
 
   if (!text) {
     return NextResponse.json({ received: true });
@@ -647,8 +614,11 @@ export const POST = async (request: Request) => {
   const parsed = parseMessage(text, customCategories);
 
   if (!parsed) {
-    // Message doesn't look like a transaction at all — stay silent
     await db.whatsAppSession.delete({ where: { phone } }).catch(() => {});
+    await sendWhatsApp(
+      phone,
+      `Nao entendi${fromAudio ? ` o audio ("${text}")` : ""}. Tente assim:\n*gastei 50 alimentacao pix*\n\nDigite *ajuda* para ver os comandos.`,
+    );
     return NextResponse.json({ received: true });
   }
 

@@ -69,6 +69,7 @@ export default async function DevPage() {
     { key: "MERCADOPAGO_WEBHOOK_SECRET", set: !!process.env.MERCADOPAGO_WEBHOOK_SECRET },
     { key: "EVOLUTION_API_URL", set: !!process.env.EVOLUTION_API_URL },
     { key: "EVOLUTION_API_KEY", set: !!process.env.EVOLUTION_API_KEY },
+    { key: "EVOLUTION_WEBHOOK_SECRET", set: !!process.env.EVOLUTION_WEBHOOK_SECRET },
     { key: "CRON_SECRET", set: !!process.env.CRON_SECRET },
     { key: "VAPID_PRIVATE_KEY", set: !!process.env.VAPID_PRIVATE_KEY },
     { key: "TELEGRAM_BOT_TOKEN", set: !!process.env.TELEGRAM_BOT_TOKEN },
@@ -97,7 +98,7 @@ export default async function DevPage() {
               <Info label="UI" value="shadcn/ui + Tailwind" />
               <Info label="AI" value="OpenAI (gpt-4o + Whisper)" />
               <Info label="Payments" value="Stripe + Mercado Pago" />
-              <Info label="WhatsApp" value="Evolution API v1.8.6" />
+              <Info label="WhatsApp" value="Evolution API v2.3.8" />
               <Info label="Deploy" value="Vercel" />
               <Info label="VPS" value="212.56.33.113 (Cron + Evolution)" />
               <Info label="Node" value={process.version} />

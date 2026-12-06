@@ -1,34 +1,10 @@
+import { sendWhatsApp } from "@/app/_lib/evolution";
 import { db } from "@/app/_lib/prisma";
 import { sendPushToUser } from "@/app/_lib/send-push-notification";
 import { getBillReminders, type BillReminder } from "@/app/_lib/bill-reminders";
 import { NextResponse } from "next/server";
 
-const EVOLUTION_API_URL =
-  process.env.EVOLUTION_API_URL || "http://localhost:8080";
-const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY || "";
-const EVOLUTION_INSTANCE = process.env.EVOLUTION_INSTANCE || "finplanai";
 const CRON_SECRET = process.env.CRON_SECRET || "";
-
-async function sendWhatsApp(phone: string, message: string) {
-  try {
-    await fetch(
-      `${EVOLUTION_API_URL}/message/sendText/${EVOLUTION_INSTANCE}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          apikey: EVOLUTION_API_KEY,
-        },
-        body: JSON.stringify({
-          number: phone,
-          textMessage: { text: message },
-        }),
-      },
-    );
-  } catch (err) {
-    console.error("Failed to send WhatsApp reminder:", err);
-  }
-}
 
 export const GET = async (request: Request) => {
   // Verify cron secret (Vercel Cron sends this header)
