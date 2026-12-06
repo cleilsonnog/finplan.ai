@@ -5,5 +5,5 @@ export const LEGAL = {
   whatsapp: "+55 (22) 98851-6223",
   whatsappUrl: "https://wa.me/5522988516223",
   /** Last change to either document — bump it whenever the text changes */
-  updated: "2026-10-12",
+  updated: "2026-12-06",
 };

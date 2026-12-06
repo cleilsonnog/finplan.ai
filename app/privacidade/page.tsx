@@ -26,6 +26,7 @@ const SECTIONS: LegalSection[] = [
       "Dados financeiros que você registra: transações (valor, data, categoria, forma de pagamento, observações), cartões de crédito (nome, bandeira, banco, limite, dias de fechamento e vencimento e os 4 últimos dígitos), faturas, orçamentos, categorias, contas e receitas recorrentes e lista de compras.",
       "Arquivos que você importa: extratos bancários e faturas de cartão em PDF ou OFX. Os arquivos são lidos para extrair os lançamentos e não ficam guardados; ficam salvos apenas os lançamentos que você confirmar na revisão.",
       "WhatsApp (se você vincular): seu número de telefone, as mensagens e os áudios que você envia ao bot para registrar transações ou usar a lista de compras.",
+      "WhatsApp (sem conta vinculada): se você escrever para o bot sem ter vinculado o número, ele responde uma vez com instruções. Para não repetir essa resposta, guardamos apenas um código derivado do número da conversa e a data do envio; a mensagem em si não é guardada.",
       "Notificações: os dados técnicos de inscrição para notificações no navegador ou no celular, se você permitir.",
       "Pagamento: identificadores da assinatura ou da compra (por exemplo, o código do cliente no Stripe ou do pagamento no Mercado Pago). Os dados do cartão e do PIX são informados diretamente ao Stripe e ao Mercado Pago — o FinPlan.ai não recebe nem guarda número de cartão.",
     ],

@@ -26,12 +26,12 @@ import {
 } from "lucide-react";
 import { Button } from "@/app/_components/ui/button";
 import WhatsAppFloatButton from "@/app/_components/whatsapp-float-button";
+import { CONTACT_MESSAGE, botChatUrl } from "@/app/_constants/whatsapp";
 import PublicHeader from "@/app/_components/public-header";
 import PublicFooter from "@/app/_components/public-footer";
 import { SITE_DESCRIPTION, SITE_URL } from "@/app/_lib/site";
 
-const WHATSAPP_URL =
-  "https://wa.me/5522988516223?text=Ol%C3%A1%2C%20vim%20pelo%20FinPlan.ai%20e%20gostaria%20de%20mais%20informa%C3%A7%C3%B5es!";
+const WHATSAPP_URL = botChatUrl(CONTACT_MESSAGE);
 
 // ---------------------------------------------------------------------------------------------
 // Product previews — drawn in code with example data, so they match the real app in both

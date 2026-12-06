@@ -12,7 +12,9 @@ import { installmentDates } from "@/app/_utils/credit-card-bill";
 import { loadBillCalendar } from "@/app/_lib/bill-calendar";
 import { LINK_COMMAND } from "@/app/_constants/whatsapp";
 import { getMediaBase64, sendWhatsApp } from "@/app/_lib/evolution";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { LEGAL } from "@/app/_lib/legal";
+import { SITE_URL } from "@/app/_lib/site";
 
 const VALID_TYPES = new Set(Object.values(TransactionType));
 const VALID_CATEGORIES = new Set(Object.values(TransactionCategory));
@@ -347,7 +349,36 @@ function isAuthorized(secret: string | null): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-const LINK_CODE_REGEX =new RegExp(`^${LINK_COMMAND}\\s+(\\d{6})$`);
+const WELCOME_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+const WELCOME_MESSAGE =
+  `Olá! Eu sou o assistente do *FinPlan.ai* 👋\n\n` +
+  `Aqui você registra gastos, receitas e a lista de compras mandando texto ou áudio, e recebe lembretes de contas e faturas.\n\n` +
+  `*Para começar:*\n` +
+  `1. Crie sua conta grátis em ${SITE_URL}\n` +
+  `2. Em *Configurações*, vincule seu WhatsApp\n\n` +
+  `Quer falar com uma pessoa? Chame no ${LEGAL.whatsapp}.`;
+
+/** Number to answer a chat without a link: the phone when known, else the LID jid itself */
+function replyTarget(chatId: string) {
+  return chatId.endsWith("@s.whatsapp.net") ? chatId.split("@")[0] : chatId;
+}
+
+// At most one welcome per chat per day: the conditional upsert claims the slot atomically,
+// so duplicate webhooks and chatty contacts (or other bots) don't get it twice.
+async function sendWelcome(chatId: string) {
+  const chatHash = createHash("sha256").update(chatId).digest("hex");
+  const before = new Date(Date.now() - WELCOME_INTERVAL_MS);
+  const claimed = await db.$executeRaw`
+    INSERT INTO "WhatsAppWelcome" ("chatHash", "sentAt") VALUES (${chatHash}, now())
+    ON CONFLICT ("chatHash") DO UPDATE SET "sentAt" = now()
+    WHERE "WhatsAppWelcome"."sentAt" < ${before}`;
+  if (claimed > 0) {
+    await sendWhatsApp(replyTarget(chatId), WELCOME_MESSAGE);
+  }
+}
+
+const LINK_CODE_REGEX = new RegExp(`^${LINK_COMMAND}\\s+(\\d{6})$`);
 
 function parseLinkCode(text: string): string | null {
   return normalizeText(text).match(LINK_CODE_REGEX)?.[1] ?? null;
@@ -438,9 +469,10 @@ export const POST = async (request: Request) => {
   }
 
   // Find the linked user before any processing (audio transcription costs money).
-  // Chats that never verified a link get no answer.
+  // Anyone else (e.g. a visitor from the landing page) gets the welcome message instead.
   const link = await db.whatsAppLink.findUnique({ where: { chatId } });
   if (!link) {
+    await sendWelcome(chatId);
     return NextResponse.json({ received: true });
   }
   const phone = link.phone;

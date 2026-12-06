@@ -244,6 +244,13 @@ model WhatsAppLink {
   createdAt        DateTime  @default(now())
 }
 
+/// Chats without a verified link that got the bot's welcome message, so it goes out at
+/// most once a day per chat. Keyed by a SHA-256 of the chat id: no phone is stored.
+model WhatsAppWelcome {
+  chatHash String   @id
+  sentAt   DateTime
+}
+
 model RecurringExpense {
   id               String              @id @default(uuid())
   userId           String
